@@ -74,32 +74,33 @@ echo "== 1. create RDS ${DB_ID} (backups 7d, deletion protection ON) =="
 DB_PASS="$(openssl rand -hex 16)"
 echo "$DB_PASS" > ~/vura-new-db-password.txt
 
-if ! aws rds create-db-instance \
-      --db-instance-identifier "$DB_ID" --db-name vura \
-      --engine postgres --engine-version 17.7 \
-      --db-instance-class db.t4g.micro \
-      --allocated-storage 20 --storage-type gp2 --storage-encrypted \
-      --master-username vura_admin --master-user-password "$DB_PASS" \
-      --db-subnet-group-name vura-prod-subnets \
-      --vpc-security-group-ids "$RDS_SG" \
-      --no-publicly-accessible \
-      --backup-retention-period 7 --preferred-backup-window 02:00-03:00 \
-      --deletion-protection \
-      --region af-south-1 >/dev/null; then
-  echo "17.7 not accepted -> default 17.x"
-  aws rds create-db-instance \
-    --db-instance-identifier "$DB_ID" --db-name vura \
-    --engine postgres \
-    --db-instance-class db.t4g.micro \
-    --allocated-storage 20 --storage-type gp2 --storage-encrypted \
-    --master-username vura_admin --master-user-password "$DB_PASS" \
-    --db-subnet-group-name vura-prod-subnets \
-    --vpc-security-group-ids "$RDS_SG" \
-    --no-publicly-accessible \
-    --backup-retention-period 7 --preferred-backup-window 02:00-03:00 \
-    --deletion-protection \
-    --region af-south-1 >/dev/null
-fi
+# The free plan rejects backup retention > 0 (FreeTierRestrictionError), so try
+# 7 -> 1 -> 0 and fall back to the default engine version if 17.7 is not offered.
+CREATED=false
+for RET in 7 1 0; do
+  for VER in 17.7 ""; do
+    ARGS=(--db-instance-identifier "$DB_ID" --db-name vura --engine postgres
+      --db-instance-class db.t4g.micro
+      --allocated-storage 20 --storage-type gp2 --storage-encrypted
+      --master-username vura_admin --master-user-password "$DB_PASS"
+      --db-subnet-group-name vura-prod-subnets
+      --vpc-security-group-ids "$RDS_SG"
+      --no-publicly-accessible
+      --backup-retention-period "$RET"
+      --deletion-protection
+      --region af-south-1)
+    [ -n "$VER" ] && ARGS+=(--engine-version "$VER")
+    if aws rds create-db-instance "${ARGS[@]}" >/tmp/create.out 2>/tmp/create.err; then
+      CREATED=true
+      echo "created: engine_version=${VER:-default} backup_retention=${RET}"
+      break
+    fi
+    cat /tmp/create.err
+    grep -q "EngineVersion\|engine version" /tmp/create.err || break
+  done
+  [ "$CREATED" = true ] && break
+done
+[ "$CREATED" = true ] || { echo "ERROR: could not create RDS (see errors above)"; exit 1; }
 
 echo "waiting for RDS (5-10 min)..."
 aws rds wait db-instance-available --db-instance-identifier "$DB_ID" --region af-south-1
@@ -227,6 +228,12 @@ aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "$INSTANCE_I
   --region af-south-1 --query '{Status:Status,Out:StandardOutputContent,Err:StandardErrorContent}' --output json
 aws ec2 terminate-instances --instance-ids "$INSTANCE_ID" --region af-south-1 >/dev/null
 echo "VM_TERMINATED"
+
+echo "== 2b. manual snapshot of the restored DB (free plan has no automated backups) =="
+SNAP_ID="vura-prod-first-$(date -u +%Y%m%d%H%M)"
+aws rds create-db-snapshot --db-instance-identifier "$DB_ID" \
+  --db-snapshot-identifier "$SNAP_ID" --region af-south-1 >/dev/null
+echo "manual snapshot requested: $SNAP_ID"
 
 echo "== 3. repoint Elastic Beanstalk at the new DB =="
 aws elasticbeanstalk update-environment --application-name "$APP" --environment-name "$ENVNAME" \
