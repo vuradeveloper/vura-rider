@@ -228,6 +228,12 @@ ALTER TABLE rides ADD COLUMN IF NOT EXISTS vehicle_color TEXT;
 ALTER TABLE rides ADD COLUMN IF NOT EXISTS vehicle_body_type TEXT;
 ALTER TABLE rides ADD COLUMN IF NOT EXISTS license_plate TEXT;
 ALTER TABLE rides ADD COLUMN IF NOT EXISTS cancellation_fee NUMERIC(10,2);
+-- Compensation columns are added by the boot bootstrap (src/index.ts), not by
+-- a migration file; a fresh CI database needs them for the SQL inventory.
+ALTER TABLE rides ADD COLUMN IF NOT EXISTS arrived_at TIMESTAMPTZ;
+ALTER TABLE rides ADD COLUMN IF NOT EXISTS wait_fee NUMERIC(10,2) DEFAULT 0;
+ALTER TABLE rides ADD COLUMN IF NOT EXISTS stop_fee NUMERIC(10,2) DEFAULT 0;
+ALTER TABLE rides ADD COLUMN IF NOT EXISTS cancel_driver_comp NUMERIC(10,2) DEFAULT 0;
 ALTER TABLE driver_profiles ADD COLUMN IF NOT EXISTS vehicle_category VARCHAR(40);
 ALTER TABLE driver_profiles ADD COLUMN IF NOT EXISTS body_type VARCHAR(50);
 ALTER TABLE driver_profiles ADD COLUMN IF NOT EXISTS last_location_at TIMESTAMPTZ;

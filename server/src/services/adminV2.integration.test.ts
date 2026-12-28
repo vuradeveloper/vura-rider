@@ -625,7 +625,9 @@ describe.skipIf(!enabled)("ADMIN V2 against real Postgres", () => {
       expect(filtered.json.entries[0].reason).toBe("test suspension");
       expect(filtered.json.entries[0].old_value).toMatchObject({ status: "active" });
 
-      const csvRes = await fetch(`${base}/api/admin/v2/audit?format=csv`);
+      const csvRes = await fetch(`${base}/api/admin/v2/audit?format=csv`, {
+        headers: mfaToken ? { "x-admin-mfa": mfaToken } : {},
+      });
       expect(csvRes.status).toBe(200);
       const csv = await csvRes.text();
       expect(csv.split("\n")[0]).toContain("actor_email");
@@ -980,9 +982,11 @@ describe.skipIf(!enabled)("ADMIN V2 against real Postgres", () => {
   });
 
   it("tier view reads metrics+thresholds; super-admin override requires reason and audits", async () => {
-    process.env.ADMIN_EMAILS = "boss@vura.test";
+    // POST .../tier is admins.manage, which is restricted to the governance
+    // owner (GOVERNANCE_EMAIL), not to every ADMIN_EMAILS super_admin.
+    process.env.ADMIN_EMAILS = "ridevura@gmail.com";
     try {
-      authUser.email = "boss@vura.test";
+      authUser.email = "ridevura@gmail.com";
       const id = await seedDriver();
 
       const view = await request("GET", `/api/admin/v2/drivers/${id}/tier`);
