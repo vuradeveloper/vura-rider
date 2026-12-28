@@ -49,6 +49,7 @@ import { requiredDocsStatus } from "./adminDocReview";
 import { getObjectFromS3 } from "../lib/s3";
 import adminV2Router from "../routes/adminV2";
 import safetyAdminRouter from "../routes/safetyAdmin";
+import { ensureAdminMfaSchema, issueAdminMfaToken, invalidateAdminMfaCache } from "./adminMfa";
 
 // S3 is not reachable from the scratch harness — mock it so the seed/upload
 // paths (processVehicleImage → sharp runs FOR REAL, only the bucket is faked)
@@ -311,6 +312,8 @@ ALTER TABLE driver_documents ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ;
 // ── HTTP harness (same pattern as rc4.integration.test.ts) ──────────────────
 let server: HttpServer;
 let base: string;
+/** Recent-TOTP proof for the mocked admin ('test-uid'); requireAdmin enforces it. */
+let mfaToken = "";
 
 async function request(
   method: "GET" | "POST" | "PATCH" | "PUT",
@@ -319,7 +322,10 @@ async function request(
 ): Promise<{ status: number; json: any }> {
   const res = await fetch(`${base}${path}`, {
     method,
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      ...(mfaToken ? { "x-admin-mfa": mfaToken } : {}),
+    },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   let json: any = null;
@@ -413,6 +419,20 @@ describe.skipIf(!enabled)("ADMIN V2 against real Postgres", () => {
     ]) {
       await execute(stmt);
     }
+
+    // Admin routes now demand a recent TOTP session (admin_mfa.enabled = TRUE +
+    // x-admin-mfa header). There is no Firebase key in CI, so give the gate a
+    // deterministic key and enrol the mocked admin used by the auth mock.
+    process.env.ADMIN_2FA_KEY = process.env.ADMIN_2FA_KEY || "vura-ci-test-admin-mfa-key";
+    await ensureAdminMfaSchema();
+    await execute(
+      `INSERT INTO admin_mfa (admin_uid, email, secret_enc, enabled, epoch)
+       VALUES ('test-uid', 'test@vura.test', 'v1.ci.ci.ci', TRUE, 0)
+       ON CONFLICT (admin_uid) DO UPDATE
+         SET enabled = TRUE, secret_enc = EXCLUDED.secret_enc, epoch = 0`
+    );
+    invalidateAdminMfaCache("test-uid");
+    mfaToken = issueAdminMfaToken("test-uid", 0);
 
     const app = express();
     app.use(express.json());

@@ -1,4 +1,4 @@
-name: CI
+﻿name: CI
 
 on:
   pull_request:
@@ -14,15 +14,15 @@ concurrency:
 
 jobs:
   server:
-    name: Server · typecheck · lint · unit tests · audit
+    name: Server Â· typecheck Â· lint Â· unit tests Â· audit
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: server
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version-file: server/.nvmrc
           cache: npm
@@ -46,7 +46,7 @@ jobs:
         run: npm audit --omit=dev --audit-level=high
 
   integration:
-    name: Server · Postgres integration tests
+    name: Server Â· Postgres integration tests
     runs-on: ubuntu-latest
     # Phase 0: informational until the first green run on the real scratch
     # container; flip to required once it is green (see docs/CI-CD.md).
@@ -73,10 +73,12 @@ jobs:
       VURA_TEST_DB_NAME: vura_test
       VURA_TEST_DB_USER: vura_admin
       VURA_TEST_DB_PASSWORD: vura2thinkdifferent
+      # test-only key so the admin TOTP gate can be exercised without Firebase creds
+      ADMIN_2FA_KEY: vura-ci-test-admin-mfa-key
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version-file: server/.nvmrc
           cache: npm
@@ -92,7 +94,7 @@ jobs:
     name: Secret scan (gitleaks)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # --no-git = scan the current tree only. The git history of this repo
       # predates the cleanup and still contains old probe scripts; a full

@@ -437,6 +437,12 @@ beforeAll(async () => {
     process.env.DB_NAME ?? ""
   );
 
+  // 002 must exist BEFORE PROD_SCHEMA: that block ALTERs destination_sessions.
+  // On the dev's long-lived scratch container it was already there; on a fresh
+  // CI database the ALTER was the first statement to touch it and failed.
+  await query(migrationSql("002_destination_mode.sql"));
+  await query(migrationSql("002_destination_mode.sql"));
+
   await execute(PROD_SCHEMA);
   await execute(PROD_ALTERS);
   // Real migrations, applied TWICE where the file documents idempotency,
