@@ -48,9 +48,6 @@ jobs:
   integration:
     name: Server Â· Postgres integration tests
     runs-on: ubuntu-latest
-    # Phase 0: informational until the first green run on the real scratch
-    # container; flip to required once it is green (see docs/CI-CD.md).
-    continue-on-error: true
     services:
       postgres:
         image: postgres:17

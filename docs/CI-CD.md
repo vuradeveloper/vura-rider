@@ -10,8 +10,9 @@ Prescriptive Guidance — GitHub OIDC**.
   - `server` job: `npm ci` → `tsc --noEmit` → ESLint → `vitest` unit tests →
     `npm audit --omit=dev --audit-level=high`
   - `integration` job: Postgres 17 service container on `127.0.0.1:55432/vura_test`
-    running the `*.integration.test.ts` money-safety suites (informational until
-    first green run, then make it required)
+    running the `*.integration.test.ts` money-safety suites — green on a fresh
+    container and required (the suites were made hermetic: MFA enrolment for the
+    admin routes, migration 002 before the rc4 schema, compensation columns)
   - `secrets` job: `gitleaks detect --no-git` with `.gitleaks.toml`
 - `.github/workflows/codeql.yml` — CodeQL (`security-extended`) on PR/push/weekly
   (code scanning is free for this public repo)
