@@ -19,7 +19,36 @@ export AWS_REGION=af-south-1
 ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
 [ "$ACCOUNT" = "433449445863" ] || { echo "WRONG ACCOUNT: $ACCOUNT (expected 433449445863)"; exit 1; }
 
-DB_ID=vura-prod
+# Resolve the production DB automatically: the instance the live EB environment
+# points at (DB_HOST), falling back to `vura-prod` or the account's only DB.
+DB_ID="${DB_ID:-}"
+if [ -z "$DB_ID" ] || ! aws rds describe-db-instances --db-instance-identifier "$DB_ID" \
+    --region af-south-1 >/dev/null 2>&1; then
+  EB_HOST=$(aws elasticbeanstalk describe-configuration-settings \
+    --application-name vura-rider --environment-name vura-rider-prod --region af-south-1 \
+    --query "ConfigurationSettings[0].OptionSettings[?OptionName=='DB_HOST'].Value | [0]" \
+    --output text 2>/dev/null || true)
+  echo "EB DB_HOST: ${EB_HOST:-unknown}"
+  echo "RDS instances: $(aws rds describe-db-instances --region af-south-1 \
+    --query 'DBInstances[].[DBInstanceIdentifier,Endpoint.Address,DBInstanceStatus]' --output table 2>/dev/null || echo none)"
+  if [ -n "$EB_HOST" ] && [ "$EB_HOST" != "None" ]; then
+    DB_ID=$(aws rds describe-db-instances --region af-south-1 \
+      --query "DBInstances[?Endpoint.Address=='${EB_HOST}'].DBInstanceIdentifier | [0]" --output text 2>/dev/null || true)
+  fi
+  if [ -z "$DB_ID" ] || [ "$DB_ID" = "None" ]; then
+    COUNT=$(aws rds describe-db-instances --region af-south-1 --query 'length(DBInstances)' --output text 2>/dev/null || echo 0)
+    if [ "$COUNT" = "1" ]; then
+      DB_ID=$(aws rds describe-db-instances --region af-south-1 \
+        --query 'DBInstances[0].DBInstanceIdentifier' --output text)
+    fi
+  fi
+  if [ -z "$DB_ID" ] || [ "$DB_ID" = "None" ]; then
+    echo "ERROR: no RDS instance matches the EB DB_HOST ($EB_HOST) in this account/region."
+    echo "Paste the table above — do not guess an instance identifier."
+    exit 1
+  fi
+fi
+echo "using DB_ID=$DB_ID"
 TOPIC_NAME=vura-prod-alerts
 ALERT_EMAILS="${ALERT_EMAILS:-ridevura@gmail.com info@ridevura.com}"
 BUDGET_USD="${BUDGET_USD:-25}"
