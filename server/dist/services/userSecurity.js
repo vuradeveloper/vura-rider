@@ -238,7 +238,7 @@ async function isDeviceRevoked(uid, deviceId) {
     const cached = deviceCache.get(key);
     if (cached && cached.expires > Date.now())
         return cached.revoked;
-    let revoked = false;
+    let revoked;
     try {
         const row = await (0, database_1.queryOne)(`SELECT s.revoked_at
          FROM user_sessions s

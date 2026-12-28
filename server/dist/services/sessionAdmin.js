@@ -17,7 +17,7 @@ exports.forceAllDriversOffline = forceAllDriversOffline;
 const firebase_1 = require("../config/firebase");
 const database_1 = require("../config/database");
 async function revokeSessionsForRole(role) {
-    let rows = [];
+    let rows;
     try {
         rows = await (0, database_1.query)(`SELECT firebase_uid FROM users
         WHERE role = $1 AND firebase_uid IS NOT NULL AND firebase_uid <> ''`, [role]);

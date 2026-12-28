@@ -414,7 +414,7 @@ async function grantPayLater(input) {
     const actor = input.actor;
     const reason = String(input.reason || "").trim().slice(0, 255) || null;
     const client = await (0, database_1.default)().connect();
-    let grantId = "";
+    let grantId;
     let already = false;
     let account;
     try {

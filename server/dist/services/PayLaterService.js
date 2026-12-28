@@ -268,8 +268,6 @@ async function pastDueAmount(riderId) {
         AND due_at IS NOT NULL AND due_at < NOW()`, [riderId]);
     return Math.max(0, Number(row?.total || 0));
 }
-/** Recomputes the accounts.outstanding MIRROR from the ledger inside the
- *  caller's transaction so mirror and ledger can never drift. */
 async function mirrorOutstanding(client, riderId) {
     const row = await client.query(`SELECT COALESCE(SUM(
         CASE entry_type
