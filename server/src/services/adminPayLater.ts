@@ -539,7 +539,7 @@ export async function grantPayLater(input: GrantPayLaterInput): Promise<GrantPay
   const reason = String(input.reason || "").trim().slice(0, 255) || null;
 
   const client = await getPool().connect();
-  let grantId = "";
+  let grantId: string;
   let already = false;
   let account: any;
   try {

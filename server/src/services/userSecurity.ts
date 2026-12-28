@@ -292,7 +292,7 @@ export async function isDeviceRevoked(uid: string, deviceId: string): Promise<bo
   const cached = deviceCache.get(key);
   if (cached && cached.expires > Date.now()) return cached.revoked;
 
-  let revoked = false;
+  let revoked: boolean;
   try {
     const row = await queryOne<{ revoked_at: string | Date | null }>(
       `SELECT s.revoked_at

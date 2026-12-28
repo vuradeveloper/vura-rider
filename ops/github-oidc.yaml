@@ -1,0 +1,169 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  Vura phase 1 bootstrap — GitHub Actions OIDC provider, least-privilege deploy
+  role (no long-lived AWS keys), and a private artifact bucket for EB bundles.
+  Deploy once per AWS account in af-south-1.
+
+Parameters:
+  GitHubOrg:
+    Type: String
+    Default: vuradeveloper
+  GitHubRepo:
+    Type: String
+    Default: vura-rider
+  DeployBranch:
+    Type: String
+    Default: admin-v2-reconciled
+  ArtifactBucketName:
+    Type: String
+    Default: vura-deploy-artifacts-433449445863
+  ApplicationName:
+    Type: String
+    Default: vura-rider
+  EnvironmentName:
+    Type: String
+    Default: vura-rider-prod
+  StagingEnvironmentName:
+    Type: String
+    Default: vura-rider-staging
+
+Resources:
+  GitHubOidcProvider:
+    Type: AWS::IAM::OIDCProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList:
+        - sts.amazonaws.com
+      ThumbprintList:
+        - 6938fd4d98bab03faadb97b34396831e3780aea1
+
+  ArtifactBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Ref ArtifactBucketName
+      VersioningConfiguration:
+        Status: Enabled
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-old-artifacts
+            Status: Enabled
+            ExpirationInDays: 90
+            NoncurrentVersionExpirationInDays: 30
+
+  ArtifactBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ArtifactBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !Sub "${ArtifactBucket.Arn}"
+              - !Sub "${ArtifactBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+          - Sid: DeployRoleAccess
+            Effect: Allow
+            Principal:
+              AWS: !GetAtt GitHubDeployRole.Arn
+            Action:
+              - s3:PutObject
+              - s3:GetObject
+              - s3:ListBucket
+              - s3:GetBucketLocation
+            Resource:
+              - !Sub "${ArtifactBucket.Arn}"
+              - !Sub "${ArtifactBucket.Arn}/*"
+          - Sid: EbServiceRoleRead
+            Effect: Allow
+            Principal:
+              AWS: !Sub "arn:aws:iam::${AWS::AccountId}:role/aws-elasticbeanstalk-service-role"
+            Action:
+              - s3:GetObject
+              - s3:GetObjectVersion
+              - s3:ListBucket
+            Resource:
+              - !Sub "${ArtifactBucket.Arn}"
+              - !Sub "${ArtifactBucket.Arn}/*"
+
+  GitHubDeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: gha-vura-deploy
+      Description: GitHub Actions deploy role for Vura (OIDC, no static keys)
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Sub "arn:aws:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com"
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+              StringLike:
+                token.actions.githubusercontent.com:sub:
+                  - !Sub "repo:${GitHubOrg}/${GitHubRepo}:ref:refs/heads/${DeployBranch}"
+                  - !Sub "repo:${GitHubOrg}/${GitHubRepo}:environment:production"
+                  - !Sub "repo:${GitHubOrg}/${GitHubRepo}:environment:staging"
+      Policies:
+        - PolicyName: vura-deploy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: EbVersions
+                Effect: Allow
+                Action:
+                  - elasticbeanstalk:CreateApplicationVersion
+                  - elasticbeanstalk:DescribeApplicationVersions
+                  - elasticbeanstalk:DeleteApplicationVersion
+                Resource: !Sub "arn:aws:elasticbeanstalk:af-south-1:${AWS::AccountId}:applicationversion/${ApplicationName}/*"
+              - Sid: EbEnvironments
+                Effect: Allow
+                Action:
+                  - elasticbeanstalk:UpdateEnvironment
+                  - elasticbeanstalk:DescribeEnvironments
+                  - elasticbeanstalk:DescribeEnvironmentHealth
+                  - elasticbeanstalk:DescribeEnvironmentResources
+                  - elasticbeanstalk:DescribeConfigurationSettings
+                  - elasticbeanstalk:RestartAppServer
+                Resource:
+                  - !Sub "arn:aws:elasticbeanstalk:af-south-1:${AWS::AccountId}:environment/${ApplicationName}/${EnvironmentName}"
+                  - !Sub "arn:aws:elasticbeanstalk:af-south-1:${AWS::AccountId}:environment/${ApplicationName}/${StagingEnvironmentName}"
+              - Sid: EbEvents
+                Effect: Allow
+                Action:
+                  - elasticbeanstalk:DescribeEvents
+                Resource: "*"
+              - Sid: Artifacts
+                Effect: Allow
+                Action:
+                  - s3:PutObject
+                  - s3:GetObject
+                  - s3:ListBucket
+                Resource:
+                  - !Sub "${ArtifactBucket.Arn}"
+                  - !Sub "${ArtifactBucket.Arn}/*"
+
+Outputs:
+  DeployRoleArn:
+    Description: Put this into GitHub as the AWS_DEPLOY_ROLE_ARN secret/variable
+    Value: !GetAtt GitHubDeployRole.Arn
+  ArtifactBucket:
+    Value: !Ref ArtifactBucket
+  OidcProviderArn:
+    Value: !Ref GitHubOidcProvider

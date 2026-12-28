@@ -18,7 +18,7 @@ set -uo pipefail
 OLD_DB_HOST="${OLD_DB_HOST:-vura.cy1qwqwmkmvc.us-east-1.rds.amazonaws.com}"
 OLD_DB_NAME="${OLD_DB_NAME:-vura}"
 OLD_DB_USER="${OLD_DB_USER:-vura_admin}"
-OLD_DB_PASSWORD="${OLD_DB_PASSWORD:-vura2thinkdifferent}"
+OLD_DB_PASSWORD="${OLD_DB_PASSWORD:?set OLD_DB_PASSWORD before running}"
 
 echo "=== 2/6 BACKUP + RESTORE DATABASE ==="
 read -rp "New af-south-1 RDS hostname: " NEW_DB_HOST

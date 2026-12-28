@@ -1,0 +1,23 @@
+# gitleaks configuration — secret scanning for the Vura repo (public).
+#
+# CI runs:  gitleaks detect --no-git --redact --config .gitleaks.toml
+# The allowlist below is deliberately narrow: lockfiles, compiled output, and
+# values that are NOT secrets (Firebase web API keys are public client config;
+# the local scratch-database password used by the integration tests).
+title = "Vura gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Non-secrets: lockfiles, compiled dist, public Firebase web keys, local scratch DB password"
+paths = [
+  '''^server/package-lock\.json$''',
+  '''^package-lock\.json$''',
+  '''^server/dist/''',
+]
+regexes = [
+  '''vura2thinkdifferent''',
+  '''vura-devlog-key''',
+  '''AIza[0-9A-Za-z_\-]{35}''',
+]

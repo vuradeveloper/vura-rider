@@ -304,8 +304,10 @@ export async function pastDueAmount(riderId: string): Promise<number> {
 
 /** Recomputes the accounts.outstanding MIRROR from the ledger inside the
  *  caller's transaction so mirror and ledger can never drift. */
+type Queryable = { query: (text: string, params?: any[]) => Promise<any> };
+
 async function mirrorOutstanding(
-  client: { query: Function },
+  client: Queryable,
   riderId: string
 ): Promise<number> {
   const row = await client.query(
@@ -333,7 +335,7 @@ async function mirrorOutstanding(
  * Returns the amount actually allocated.
  */
 async function settleDebitsFifo(
-  client: { query: Function },
+  client: Queryable,
   riderId: string,
   amountRands: number,
   onlyRideId?: string | null

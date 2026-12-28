@@ -1,4 +1,4 @@
-﻿-- Driver break mode: while status = 'break' the dispatch query (which already
+-- Driver break mode: while status = 'break' the dispatch query (which already
 -- filters on status = 'available') skips the driver, and break_until lets the
 -- availability poll put them back automatically. Idempotent.
 ALTER TABLE driver_profiles

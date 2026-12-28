@@ -1330,7 +1330,7 @@ export async function offerToNextDriver(
       // Nobody in this round was reachable. Advance exactly like expireOffers
       // and declineOffer do, so the rider never waits on an offer that does
       // not exist. try/catch: a failed status read must not throw here.
-      let current: { status: string } | null = null;
+      let current: { status: string } | null;
       try {
         current =
           (await queryOne<{ status: string }>(`SELECT status FROM rides WHERE id = $1`, [

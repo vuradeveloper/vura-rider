@@ -411,7 +411,7 @@ async function getAvailable(): Promise<{ status: number; body: any }> {
     headers: authUid.value ? { Authorization: `Bearer it-${authUid.value}` } : {},
   });
   const text = await res.text();
-  let body: any = null;
+  let body: any;
   try {
     body = JSON.parse(text);
   } catch {

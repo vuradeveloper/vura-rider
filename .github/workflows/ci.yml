@@ -1,0 +1,105 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, admin-v2-reconciled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server:
+    name: Server · typecheck · lint · unit tests · audit
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: server/.nvmrc
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - name: Install dependencies (lockfile only)
+        run: npm ci --no-audit --no-fund
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        # 40 pre-existing warnings are grandfathered; the budget ratchets down
+        # as files are cleaned up. Errors always fail.
+        run: npm run lint -- --max-warnings=50
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
+
+  integration:
+    name: Server · Postgres integration tests
+    runs-on: ubuntu-latest
+    # Phase 0: informational until the first green run on the real scratch
+    # container; flip to required once it is green (see docs/CI-CD.md).
+    continue-on-error: true
+    services:
+      postgres:
+        image: postgres:17
+        ports:
+          - 55432:5432
+        env:
+          POSTGRES_USER: vura_admin
+          POSTGRES_PASSWORD: vura2thinkdifferent
+          POSTGRES_DB: vura_test
+        options: >-
+          --health-cmd "pg_isready -U vura_admin -d vura_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    defaults:
+      run:
+        working-directory: server
+    env:
+      VURA_TEST_DB_PORT: "55432"
+      VURA_TEST_DB_NAME: vura_test
+      VURA_TEST_DB_USER: vura_admin
+      VURA_TEST_DB_PASSWORD: vura2thinkdifferent
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: server/.nvmrc
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - name: Install dependencies (lockfile only)
+        run: npm ci --no-audit --no-fund
+
+      - name: Integration tests
+        run: npm run test:integration
+
+  secrets:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # --no-git = scan the current tree only. The git history of this repo
+      # predates the cleanup and still contains old probe scripts; a full
+      # history scan becomes meaningful after the history rewrite / rotation
+      # listed in SECURITY.md.
+      - name: gitleaks
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/repo" zricethezav/gitleaks:v8.24.3 \
+            detect --source /repo --no-git --redact \
+            --config /repo/.gitleaks.toml --exit-code 1

@@ -22,7 +22,7 @@ export interface RevokeResult {
 export async function revokeSessionsForRole(
   role: "passenger" | "driver"
 ): Promise<RevokeResult> {
-  let rows: Array<{ firebase_uid: string | null }> = [];
+  let rows: Array<{ firebase_uid: string | null }>;
   try {
     rows = await query<{ firebase_uid: string | null }>(
       `SELECT firebase_uid FROM users

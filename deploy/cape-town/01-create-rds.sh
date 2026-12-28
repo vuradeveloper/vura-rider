@@ -34,8 +34,8 @@ echo "This script does NOT create anything — finish the RDS creation in the"
 echo "AWS console (region = af-south-1) FIRST, then come back and paste values."
 echo
 read -rp "New af-south-1 RDS hostname (…af-south-1.rds.amazonaws.com): " NEW_DB_HOST
-read -rp "New DB password (empty keeps vura2thinkdifferent): " NEW_DB_PASSWORD
-NEW_DB_PASSWORD="${NEW_DB_PASSWORD:-vura2thinkdifferent}"
+read -rsp "New DB password (required): " NEW_DB_PASSWORD; echo
+[ -n "$NEW_DB_PASSWORD" ] || { echo "ERROR: a DB password is required"; exit 1; }
 NEW_DB_NAME="${NEW_DB_NAME:-vura}"
 NEW_DB_USER="${NEW_DB_USER:-vura_admin}"
 

@@ -80,3 +80,9 @@ service-account*.json
 .elasticbeanstalk/*
 !.elasticbeanstalk/*.cfg.yml
 !.elasticbeanstalk/*.global.yml
+
+# -- scratch / one-off probe scripts (phase 0 cleanup — never commit) --
+/_*
+/figma-ui/_*
+/server/_*
+/claude-session-summary/
