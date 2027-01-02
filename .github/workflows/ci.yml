@@ -1,4 +1,4 @@
-﻿name: CI
+name: CI
 
 on:
   pull_request:
@@ -20,7 +20,7 @@ jobs:
       run:
         working-directory: server
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v5
         with:
@@ -73,7 +73,7 @@ jobs:
       # test-only key so the admin TOTP gate can be exercised without Firebase creds
       ADMIN_2FA_KEY: vura-ci-test-admin-mfa-key
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v5
         with:
@@ -91,7 +91,7 @@ jobs:
     name: Secret scan (gitleaks)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       # --no-git = scan the current tree only. The git history of this repo
       # predates the cleanup and still contains old probe scripts; a full
