@@ -188,19 +188,15 @@ Resources:
               # storage bucket (elasticbeanstalk-<region>-<account>) even when it
               # already exists — without this the deploy fails with
               # InsufficientPrivilegesException (s3:CreateBucket).
+              # EB's own storage bucket (elasticbeanstalk-<region>-<account>): the
+              # UpdateEnvironment deploy flow creates it, copies the bundle in and
+              # sets ACLs on it (CreateBucket, GetObjectAcl, PutObjectAcl, …).
+              # Full S3 on this account-scoped EB-managed bucket only; the
+              # artifact bucket above stays narrowly scoped.
               - Sid: EbStorageBucket
                 Effect: Allow
                 Action:
-                  - s3:CreateBucket
-                  - s3:GetBucketLocation
-                  - s3:GetBucketAcl
-                  - s3:ListBucket
-                  - s3:PutObject
-                  - s3:GetObject
-                  - s3:GetObjectAcl
-                  - s3:GetObjectVersion
-                  - s3:GetObjectVersionAcl
-                  - s3:DeleteObject
+                  - s3:*
                 Resource:
                   - !Sub "arn:aws:s3:::elasticbeanstalk-${AWS::Region}-${AWS::AccountId}"
                   - !Sub "arn:aws:s3:::elasticbeanstalk-${AWS::Region}-${AWS::AccountId}/*"
