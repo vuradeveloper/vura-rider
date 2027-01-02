@@ -130,22 +130,28 @@ jobs:
       - name: Wait for Ready / Green
         id: wait
         run: |
+          TARGET="${{ steps.meta.outputs.label }}"
           OK=false
+          SEEN_ACTIVE=false
+          ST=""; HL=""; VER=""
           for i in $(seq 1 90); do
-            L=$(aws elasticbeanstalk describe-environments --application-name "$APP_NAME" \
+            read -r ST HL VER <<<"$(aws elasticbeanstalk describe-environments --application-name "$APP_NAME" \
               --environment-names "$ENV_NAME" --region "$AWS_REGION" \
-              --query 'Environments[0].[Status,Health]' --output text 2>/dev/null || true)
-            if [ $((i % 3)) -eq 1 ]; then echo "[$i] $L"; fi
-            case "$L" in
-              Ready*Green) OK=true; break ;;
-              Ready*Red)   echo "environment is Ready/Red"; break ;;
-            esac
+              --query 'Environments[0].[Status,Health,VersionLabel]' --output text 2>/dev/null || true)"
+            if [ $((i % 3)) -eq 1 ]; then echo "[$i] $ST $HL $VER"; fi
+            case "$ST" in Updating|Launching|Pending) SEEN_ACTIVE=true ;; esac
+            if [ "$ST" = "Ready" ]; then
+              if [ "$HL" = "Green" ] && [ "$VER" = "$TARGET" ]; then OK=true; break; fi
+              # only trust a Red verdict after this deploy actually activated;
+              # before that the env may still show the PREVIOUS (Red) state
+              if [ "$HL" = "Red" ] && [ "$SEEN_ACTIVE" = "true" ]; then
+                echo "environment is Ready/Red after update"; break
+              fi
+            fi
             sleep 20
           done
           echo "ok=$OK" >> "$GITHUB_OUTPUT"
-          echo "final: $(aws elasticbeanstalk describe-environments --application-name "$APP_NAME" \
-            --environment-names "$ENV_NAME" --region "$AWS_REGION" \
-            --query 'Environments[0].[Status,Health,VersionLabel]' --output text)"
+          echo "final: $ST $HL $VER (target $TARGET)"
 
       - name: Smoke tests (only when env is Ready/Green)
         id: smoke

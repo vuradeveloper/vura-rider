@@ -154,10 +154,22 @@ Resources:
                 Action:
                   - s3:PutObject
                   - s3:GetObject
+                  - s3:GetObjectAcl
+                  - s3:GetObjectVersion
+                  - s3:GetObjectVersionAcl
                   - s3:ListBucket
                 Resource:
                   - !Sub "${ArtifactBucket.Arn}"
                   - !Sub "${ArtifactBucket.Arn}/*"
+              # UpdateEnvironment (application deployment) reads the Auto Scaling
+              # group and EC2 metadata of the environment on the caller's behalf.
+              # Read-only describes; these actions do not support resource ARNs.
+              - Sid: EbDeploymentReads
+                Effect: Allow
+                Action:
+                  - autoscaling:Describe*
+                  - ec2:Describe*
+                Resource: "*"
               # UpdateEnvironment reads the environment's own CloudFormation stack
               # (GetTemplate, DescribeStacks, resources…) before updating it.
               # Read-only, restricted to Elastic Beanstalk's awseb-* stacks.
