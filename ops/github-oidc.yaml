@@ -158,6 +158,20 @@ Resources:
                 Resource:
                   - !Sub "${ArtifactBucket.Arn}"
                   - !Sub "${ArtifactBucket.Arn}/*"
+              # UpdateEnvironment reads the environment's own CloudFormation stack
+              # (GetTemplate, DescribeStacks, resources…) before updating it.
+              # Read-only, restricted to Elastic Beanstalk's awseb-* stacks.
+              - Sid: EbCloudFormationRead
+                Effect: Allow
+                Action:
+                  - cloudformation:GetTemplate
+                  - cloudformation:DescribeStacks
+                  - cloudformation:DescribeStackResource
+                  - cloudformation:DescribeStackResources
+                  - cloudformation:DescribeStackEvents
+                  - cloudformation:ListStackResources
+                Resource:
+                  - !Sub "arn:aws:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/awseb-*/*"
               # UpdateEnvironment calls s3:CreateBucket on the Elastic Beanstalk
               # storage bucket (elasticbeanstalk-<region>-<account>) even when it
               # already exists — without this the deploy fails with
