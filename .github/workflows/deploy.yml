@@ -25,6 +25,8 @@ env:
   AWS_REGION: af-south-1
   APP_NAME: vura-rider
   ENV_NAME: vura-rider-prod
+  # created by ops/github-oidc.yaml — fixed name, so the role needs no CFN access
+  ARTIFACT_BUCKET: vura-deploy-artifacts-433449445863
 
 jobs:
   deploy:
@@ -104,9 +106,7 @@ jobs:
         run: |
           LABEL="${{ steps.meta.outputs.label }}"
           ZIP="$RUNNER_TEMP/${{ steps.meta.outputs.zip }}"
-          BUCKET=$(aws cloudformation describe-stacks --stack-name vura-github-oidc \
-            --region "$AWS_REGION" \
-            --query "Stacks[0].Outputs[?OutputKey=='ArtifactBucket'].OutputValue | [0]" --output text)
+          BUCKET="$ARTIFACT_BUCKET"
           KEY="versions/${LABEL}.zip"
           aws s3 cp "$ZIP" "s3://${BUCKET}/${KEY}" >/dev/null
           if aws elasticbeanstalk describe-application-versions --application-name "$APP_NAME" \
@@ -170,7 +170,9 @@ jobs:
 
       - name: Rollback to previous version
         id: rollback
-        if: steps.wait.outputs.ok != 'true' || steps.smoke.outputs.ok != 'true'
+        # only if something was actually deployed (publish succeeded) and the
+        # deploy/smoke did not end in a healthy state
+        if: always() && steps.publish.outcome == 'success' && (steps.wait.outputs.ok != 'true' || steps.smoke.outputs.ok != 'true')
         run: |
           PREV="${{ steps.prev.outputs.version }}"
           echo "rolling back to: $PREV"
@@ -188,7 +190,7 @@ jobs:
           fi
 
       - name: Fail the run when rollback was needed
-        if: steps.wait.outputs.ok != 'true' || steps.smoke.outputs.ok != 'true'
+        if: failure() || steps.wait.outputs.ok != 'true' || steps.smoke.outputs.ok != 'true'
         run: |
           echo "::error::Deployment failed (env not Green or smoke tests failed) — rolled back to ${{ steps.prev.outputs.version }}"
           exit 1
