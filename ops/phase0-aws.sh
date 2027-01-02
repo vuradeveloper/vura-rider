@@ -59,11 +59,20 @@ RET=$(aws rds describe-db-instances --db-instance-identifier "$DB_ID" \
   --region af-south-1 --query 'DBInstances[0].BackupRetentionPeriod' --output text)
 echo "current retention: ${RET} day(s)"
 if [ "$RET" -lt 7 ] 2>/dev/null; then
-  aws rds modify-db-instance --db-instance-identifier "$DB_ID" \
-    --backup-retention-period 7 \
-    --preferred-backup-window 02:00-03:00 \
-    --apply-immediately --region af-south-1 >/dev/null
-  aws rds wait db-instance-available --db-instance-identifier "$DB_ID" --region af-south-1
+  if aws rds modify-db-instance --db-instance-identifier "$DB_ID" \
+      --backup-retention-period 7 \
+      --preferred-backup-window 02:00-03:00 \
+      --apply-immediately --region af-south-1 >/dev/null 2>/tmp/reterr; then
+    aws rds wait db-instance-available --db-instance-identifier "$DB_ID" --region af-south-1
+  else
+    cat /tmp/reterr
+    echo "7 days rejected (free plan) — using the maximum allowed (1 day)"
+    if [ "$RET" -lt 1 ] 2>/dev/null; then
+      aws rds modify-db-instance --db-instance-identifier "$DB_ID" \
+        --backup-retention-period 1 --apply-immediately --region af-south-1 >/dev/null
+      aws rds wait db-instance-available --db-instance-identifier "$DB_ID" --region af-south-1
+    fi
+  fi
 fi
 echo "retention now: $(aws rds describe-db-instances --db-instance-identifier "$DB_ID" \
   --region af-south-1 --query 'DBInstances[0].BackupRetentionPeriod' --output text) day(s)"
