@@ -52,23 +52,46 @@ npm audit --omit=dev --audit-level=high
 - (public repo) Settings → Code security → enable **Secret scanning** and
   **Push protection**, and **Dependabot alerts**
 
-## Phase 1 — CD pipeline (next)
+## Phase 1 — CD pipeline (implemented; setup below)
 
-1. Deploy `ops/github-oidc.yaml` → `AWS_DEPLOY_ROLE_ARN` repo variable.
-2. `.github/workflows/deploy.yml`
-   - on push to the deploy branch → `npm run build` in `server` (fresh `dist`,
-     `BUILD_COMMIT` = SHA), zip the repo without `node_modules`/`.git`,
-     upload to the artifact bucket, `create-application-version`
-     `vura-<sha>-<run>`, then `update-environment` against the EB environment
-   - staging first (`vura-rider-staging`), smoke tests (`/health`,
-     `/api/app-status` build == SHA), manual approval (GitHub Environment
-     `production`), then production, then post-deploy smoke + automatic
-     rollback to the previous version label on failure
-   - retire `server/dist` from git once the pipeline builds it
-3. Enable EB log streaming to CloudWatch (30-day retention) + alarm on 5xx
-   metric filter and environment health.
-4. Decide on the ALB (zero-downtime + health-checked rollback, ~$16–18/mo)
-   vs SingleInstance (60–90 s blip per deploy).
+One-time GitHub setup:
+
+1. **Variable** `AWS_DEPLOY_ROLE_ARN` (repo → Settings → Secrets and variables →
+   Actions → **Variables** → New repository variable):
+   `arn:aws:iam::433449445863:role/gha-vura-deploy`
+   (created by `ops/github-oidc.yaml`; the stack also owns the artifact bucket
+   `vura-deploy-artifacts-433449445863`).
+2. **Environment** `production` (Settings → Environments → New environment):
+   add yourself as a **required reviewer** to gate production deploys. The
+   OIDC trust policy already allows the `environment:production` subject.
+3. Run it: Actions → **Deploy production** → Run workflow on
+   `admin-v2-reconciled`. (Trigger is manual in phase 1; uncomment the `push:`
+   block in `.github/workflows/deploy.yml` to deploy automatically on merge.)
+
+What `.github/workflows/deploy.yml` does:
+
+- builds `server/dist` from source in Linux (stamp = last server-touching
+  commit, passed via `BUILD_COMMIT`; verifies the built stamp)
+- zips the repo without `.git` / `node_modules`
+- assumes the AWS role via **OIDC** (no long-lived keys), uploads the bundle
+  to `vura-deploy-artifacts-433449445863/versions/<label>.zip`, creates the
+  EB application version `vura-<sha>-<run>`
+- remembers the live version label as the rollback target
+- `update-environment --version-label` → polls for `Ready/Green`
+- smoke tests via the public API: `/health` = 200, `/api/app-status`
+  `server_build` == expected stamp, `/api/share/<bogus>` = 404 (proves the DB
+  is reachable — `/health` alone fails open)
+- on any failure: prints the last EB events, automatically deploys the
+  previous version label back and fails the run
+
+Still to do in phase 1 / 2:
+
+- EB log streaming to CloudWatch (30-day retention) + 5xx alarm, environment
+  health alarm (RDS alarms + budget are already live from phase 0)
+- staging environment (`vura-rider-staging`) between CI and production
+- retire committed `server/dist` once every deploy goes through this workflow
+- decide on the ALB (zero-downtime + health-checked rollback, ~$16–18/mo)
+  vs SingleInstance (60–90 s blip per deploy)
 
 ## Phase 2 — IaC, secrets, history
 

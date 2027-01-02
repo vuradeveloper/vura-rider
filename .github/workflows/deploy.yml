@@ -1,0 +1,194 @@
+name: Deploy production
+
+# Manual trigger in phase 1 — run it from Actions → "Deploy production" → Run
+# workflow (branch: admin-v2-reconciled). Once you trust it, add the `push:`
+# trigger below to deploy automatically on every merged commit.
+on:
+  workflow_dispatch:
+    inputs:
+      version_label:
+        description: "Optional version label override (default vura-<sha>-<run>)"
+        required: false
+        default: ""
+  # push:
+  #   branches: [admin-v2-reconciled]
+
+permissions:
+  id-token: write   # required for the GitHub OIDC -> AWS role exchange
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: af-south-1
+  APP_NAME: vura-rider
+  ENV_NAME: vura-rider-prod
+
+jobs:
+  deploy:
+    name: Build → deploy → verify (auto-rollback)
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check deploy configuration
+        run: |
+          if [ -z "${{ vars.AWS_DEPLOY_ROLE_ARN }}" ]; then
+            echo "::error::Repository variable AWS_DEPLOY_ROLE_ARN is not set."
+            echo "Settings → Secrets and variables → Actions → Variables → New variable:"
+            echo "  AWS_DEPLOY_ROLE_ARN = arn:aws:iam::433449445863:role/gha-vura-deploy"
+            exit 1
+          fi
+          echo "deploy role: ${{ vars.AWS_DEPLOY_ROLE_ARN }}"
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: server/.nvmrc
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - name: Compute version label and expected build stamp
+        id: meta
+        env:
+          INPUT_LABEL: ${{ inputs.version_label }}
+        run: |
+          SHA=$(git rev-parse --short HEAD)
+          STAMP=$(git log -1 --format=%h -- server/src server/migrations server/package.json server/tsconfig.json)
+          LABEL="$INPUT_LABEL"
+          [ -n "$LABEL" ] || LABEL="vura-${SHA}-${GITHUB_RUN_NUMBER}"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "stamp=$STAMP" >> "$GITHUB_OUTPUT"
+          echo "label=$LABEL" >> "$GITHUB_OUTPUT"
+          echo "zip=vura-${SHA}-${GITHUB_RUN_NUMBER}.zip" >> "$GITHUB_OUTPUT"
+          echo "commit=$SHA  server-stamp=$STAMP  label=$LABEL"
+
+      - name: Build server from source
+        working-directory: server
+        env:
+          BUILD_COMMIT: ${{ steps.meta.outputs.stamp }}
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          GOT=$(cat dist/build-commit.txt)
+          echo "built stamp: $GOT (expected $BUILD_COMMIT)"
+          [ "$GOT" = "$BUILD_COMMIT" ]
+
+      - name: Package deploy bundle
+        run: |
+          ZIP="$RUNNER_TEMP/${{ steps.meta.outputs.zip }}"
+          zip -r -q "$ZIP" . \
+            -x '.git/*' -x 'node_modules/*' -x 'server/node_modules/*' -x '*.zip'
+          ls -lh "$ZIP"
+
+      - name: Configure AWS credentials (OIDC, short-lived)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: gha-vura-deploy-${{ github.run_id }}
+
+      - name: Read current environment version (rollback target)
+        id: prev
+        run: |
+          PREV=$(aws elasticbeanstalk describe-environments \
+            --application-name "$APP_NAME" --environment-names "$ENV_NAME" \
+            --region "$AWS_REGION" --query 'Environments[0].VersionLabel' --output text)
+          echo "version=$PREV" >> "$GITHUB_OUTPUT"
+          echo "current live version: $PREV"
+
+      - name: Upload bundle and create application version
+        id: publish
+        run: |
+          LABEL="${{ steps.meta.outputs.label }}"
+          ZIP="$RUNNER_TEMP/${{ steps.meta.outputs.zip }}"
+          BUCKET=$(aws cloudformation describe-stacks --stack-name vura-github-oidc \
+            --region "$AWS_REGION" \
+            --query "Stacks[0].Outputs[?OutputKey=='ArtifactBucket'].OutputValue | [0]" --output text)
+          KEY="versions/${LABEL}.zip"
+          aws s3 cp "$ZIP" "s3://${BUCKET}/${KEY}" >/dev/null
+          if aws elasticbeanstalk describe-application-versions --application-name "$APP_NAME" \
+               --version-labels "$LABEL" --region "$AWS_REGION" >/dev/null 2>&1; then
+            echo "version $LABEL already exists — reusing"
+          else
+            aws elasticbeanstalk create-application-version --application-name "$APP_NAME" \
+              --version-label "$LABEL" \
+              --source-bundle S3Bucket="$BUCKET",S3Key="$KEY" \
+              --region "$AWS_REGION" >/dev/null
+            echo "created version $LABEL from s3://${BUCKET}/${KEY}"
+          fi
+
+      - name: Deploy version to Elastic Beanstalk
+        run: |
+          aws elasticbeanstalk update-environment --application-name "$APP_NAME" \
+            --environment-name "$ENV_NAME" --version-label "${{ steps.meta.outputs.label }}" \
+            --region "$AWS_REGION" >/dev/null
+          echo "deployment requested: ${{ steps.meta.outputs.label }}"
+
+      - name: Wait for Ready / Green
+        id: wait
+        run: |
+          OK=false
+          for i in $(seq 1 90); do
+            L=$(aws elasticbeanstalk describe-environments --application-name "$APP_NAME" \
+              --environment-names "$ENV_NAME" --region "$AWS_REGION" \
+              --query 'Environments[0].[Status,Health]' --output text 2>/dev/null || true)
+            if [ $((i % 3)) -eq 1 ]; then echo "[$i] $L"; fi
+            case "$L" in
+              Ready*Green) OK=true; break ;;
+              Ready*Red)   echo "environment is Ready/Red"; break ;;
+            esac
+            sleep 20
+          done
+          echo "ok=$OK" >> "$GITHUB_OUTPUT"
+          echo "final: $(aws elasticbeanstalk describe-environments --application-name "$APP_NAME" \
+            --environment-names "$ENV_NAME" --region "$AWS_REGION" \
+            --query 'Environments[0].[Status,Health,VersionLabel]' --output text)"
+
+      - name: Smoke tests (only when env is Ready/Green)
+        id: smoke
+        if: steps.wait.outputs.ok == 'true'
+        run: |
+          STAMP="${{ steps.meta.outputs.stamp }}"
+          OK=true
+          CODE=$(curl -s -o /dev/null -w '%{http_code}' https://api.ridevura.com/health || true)
+          echo "GET /health -> $CODE (expect 200)"; [ "$CODE" = "200" ] || OK=false
+          BUILD=$(curl -s https://api.ridevura.com/api/app-status \
+            | python3 -c 'import sys,json;print(json.load(sys.stdin).get("server_build",""))' 2>/dev/null || true)
+          echo "server_build -> $BUILD (expect $STAMP)"; [ "$BUILD" = "$STAMP" ] || OK=false
+          SHARE=$(curl -s -o /dev/null -w '%{http_code}' https://api.ridevura.com/api/share/not-a-real-token || true)
+          echo "GET /api/share/<bogus> -> $SHARE (expect 404)"; [ "$SHARE" = "404" ] || OK=false
+          echo "ok=$OK" >> "$GITHUB_OUTPUT"
+
+      - name: Show recent Elastic Beanstalk events
+        if: always()
+        run: |
+          aws elasticbeanstalk describe-events --environment-name "$ENV_NAME" --region "$AWS_REGION" \
+            --max-items 15 --query 'Events[].[EventDate,Severity,Message]' --output text 2>/dev/null | cut -c1-220 || true
+
+      - name: Rollback to previous version
+        id: rollback
+        if: steps.wait.outputs.ok != 'true' || steps.smoke.outputs.ok != 'true'
+        run: |
+          PREV="${{ steps.prev.outputs.version }}"
+          echo "rolling back to: $PREV"
+          if [ -n "$PREV" ] && [ "$PREV" != "None" ]; then
+            aws elasticbeanstalk update-environment --application-name "$APP_NAME" \
+              --environment-name "$ENV_NAME" --version-label "$PREV" --region "$AWS_REGION" >/dev/null || true
+            for i in $(seq 1 60); do
+              L=$(aws elasticbeanstalk describe-environments --application-name "$APP_NAME" \
+                --environment-names "$ENV_NAME" --region "$AWS_REGION" \
+                --query 'Environments[0].[Status,Health]' --output text 2>/dev/null || true)
+              echo "[rollback $i] $L"
+              case "$L" in Ready*Green) break ;; esac
+              sleep 20
+            done
+          fi
+
+      - name: Fail the run when rollback was needed
+        if: steps.wait.outputs.ok != 'true' || steps.smoke.outputs.ok != 'true'
+        run: |
+          echo "::error::Deployment failed (env not Green or smoke tests failed) — rolled back to ${{ steps.prev.outputs.version }}"
+          exit 1
