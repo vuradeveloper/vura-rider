@@ -109,8 +109,12 @@ jobs:
           BUCKET="$ARTIFACT_BUCKET"
           KEY="versions/${LABEL}.zip"
           aws s3 cp "$ZIP" "s3://${BUCKET}/${KEY}" >/dev/null
-          if aws elasticbeanstalk describe-application-versions --application-name "$APP_NAME" \
-               --version-labels "$LABEL" --region "$AWS_REGION" >/dev/null 2>&1; then
+          # NOTE: describe-application-versions exits 0 with an EMPTY list when the
+          # label does not exist — compare the returned label, do not trust the exit code.
+          EXISTS=$(aws elasticbeanstalk describe-application-versions --application-name "$APP_NAME" \
+            --version-labels "$LABEL" --region "$AWS_REGION" \
+            --query 'ApplicationVersions[0].VersionLabel' --output text 2>/dev/null || true)
+          if [ "$EXISTS" = "$LABEL" ]; then
             echo "version $LABEL already exists — reusing"
           else
             aws elasticbeanstalk create-application-version --application-name "$APP_NAME" \
